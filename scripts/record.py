@@ -5,7 +5,7 @@
 #   record   : 묶음 하나를 녹음해 릴리스에 올립니다. 이미 올라간 장은 건너뜁니다.
 #   index    : 장마다 흩어진 "절이 시작하는 시각"을 책 단위 파일로 모읍니다.
 # 구절 본문은 data/krv.json(개역한글)에서만 읽습니다.
-import argparse, glob, hashlib, importlib.util, json, os, re, subprocess, sys, tempfile, time, wave
+import argparse, glob, hashlib, importlib.util, json, os, random, re, subprocess, sys, tempfile, time, wave
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VOICE_NAMES = {'F5': '여성 1', 'F1': '여성 2', 'M5': '남성 1', 'M2': '남성 2'}
@@ -75,7 +75,18 @@ def known_timings(voice, folder):
     merged = {}
     for path in sorted(glob.glob(os.path.join(folder, 'part-*.json'))): merged.update(json.load(open(path)))
     return merged
+def wait_for_budget(need):
+    # 깃허브는 한 시간에 받는 요청 수를 정해 둡니다. 얼마 남지 않았으면 다시 채워질 때까지 기다립니다.
+    try:
+        left, reset = map(int, gh('api', 'rate_limit', '-q', '.resources.core | "\\(.remaining) \\(.reset)"', tries=3).split())
+    except (SystemExit, ValueError): return
+    print(f'github requests left this hour: {left}', flush=True)
+    if left >= need + 150: return
+    wait = min(3700, max(0, reset - time.time()) + random.uniform(5, 60))
+    print(f'waiting {wait:.0f}s for the hourly request allowance', flush=True)
+    time.sleep(wait)
 def upload(release, *paths):
+    wait_for_budget(2 * len(paths) + 5)
     gh('release', 'upload', release, *paths, '--repo', repo(), '--clobber', tries=12)
 
 def releases(a):
