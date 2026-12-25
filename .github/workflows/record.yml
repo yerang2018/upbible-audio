@@ -1,0 +1,104 @@
+name: 성경 녹음
+
+# 수동으로만 실행합니다. 공개 모델로 성경을 읽어 소리 파일을 만들고 릴리스에 올립니다.
+on:
+  workflow_dispatch:
+    inputs:
+      voices:
+        description: 녹음할 목소리 (쉼표로 구분)
+        default: F5,F1,M5,M2
+      first:
+        description: 시작 장 번호 (0 = 창세기 1장)
+        default: '0'
+      last:
+        description: 끝 장 번호 (1188 = 요한계시록 22장)
+        default: '1188'
+      chunk:
+        description: 컴퓨터 한 대가 맡을 글자 수
+        default: '60000'
+      runner:
+        description: 컴퓨터 종류
+        default: ubuntu-latest
+      threads:
+        description: 한 번에 쓸 계산 줄기 수 (0 = 전부)
+        default: '0'
+
+permissions:
+  contents: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  MODEL_KEY: supertonic-3-aafc6e32-v1
+
+jobs:
+  prepare:
+    name: 준비
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: model
+        uses: actions/cache@v6
+        with:
+          path: model
+          key: ${{ env.MODEL_KEY }}
+      - name: 목소리 모델 받기
+        if: steps.model.outputs.cache-hit != 'true'
+        run: bash scripts/fetch-model.sh
+      - name: 릴리스 만들기
+        env:
+          VOICES: ${{ inputs.voices }}
+        run: python3 scripts/record.py releases --voices "$VOICES"
+      - name: 묶음 나누기
+        id: plan
+        env:
+          VOICES: ${{ inputs.voices }}
+          FIRST: ${{ inputs.first }}
+          LAST: ${{ inputs.last }}
+          CHUNK: ${{ inputs.chunk }}
+        run: echo "matrix=$(python3 scripts/record.py plan --voices "$VOICES" --first "$FIRST" --last "$LAST" --chunk "$CHUNK")" >> "$GITHUB_OUTPUT"
+
+  record:
+    name: ${{ matrix.label }}
+    needs: prepare
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: pip install -r requirements.txt
+      - id: model
+        uses: actions/cache/restore@v6
+        with:
+          path: model
+          key: ${{ env.MODEL_KEY }}
+      - name: 목소리 모델 받기
+        if: steps.model.outputs.cache-hit != 'true'
+        run: bash scripts/fetch-model.sh
+      - name: 소리 변환 도구 준비
+        run: command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
+      - name: 녹음해서 올리기
+        env:
+          VOICE: ${{ matrix.voice }}
+          RANGE: ${{ matrix.range }}
+          THREADS: ${{ inputs.threads }}
+        run: python scripts/record.py record --voice "$VOICE" --range "$RANGE" --threads "$THREADS" --upload
+
+  index:
+    name: 절 시작 시각 모으기
+    needs: record
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - env:
+          VOICES: ${{ inputs.voices }}
+        run: python3 scripts/record.py index --voices "$VOICES"
