@@ -147,7 +147,14 @@ def record(a):
             first_try = audio if first_try is None else first_try
         return first_try, -1
 
+    pending = []  # 깃허브에 보내는 요청 수를 줄이려고 소리 파일을 10장씩 묶어 올립니다.
     def save_part():
+        if a.upload:
+            release_of = lambda path: tag(a.voice, int(os.path.basename(path)[:2]))
+            for release in sorted({release_of(path) for path in pending}):
+                upload(release, *[path for path in pending if release_of(path) == release])
+            for path in pending: os.remove(path)
+            pending.clear()
         json.dump(timings, open(part_path, 'w'))
         if a.upload: upload('timings', part_path)
     done_chars, made_audio, unsaved, finished = 0, 0.0, 0, 0
@@ -179,8 +186,7 @@ def record(a):
             '-ar', '44100', '-ac', '1', '-c:a', a.encoder, '-b:a', a.bitrate, '-movflags', '+faststart', m4a_path], capture_output=True, text=True)
         if encode.returncode != 0 or os.path.getsize(m4a_path) < 2000: raise SystemExit(f"encode failed {c['key']}: {encode.stderr[-300:]}")
         os.remove(wav_path)
-        if a.upload:
-            upload(tag(a.voice, c['book']), m4a_path); os.remove(m4a_path)
+        if a.upload: pending.append(m4a_path)
         timings[c['key']] = {'starts': starts, 'end': round(len(whole) / sr * 1000)}
         finished += 1; unsaved += 1; done_chars += c['chars']; made_audio += len(whole) / sr
         if unsaved >= 10: save_part(); unsaved = 0
